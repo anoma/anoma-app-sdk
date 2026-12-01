@@ -289,3 +289,16 @@ describe("selectUTXOs — real-world UTXO case (39 resources, 1e18 target)", () 
     expect(elapsed).toBeLessThan(100);
   });
 });
+
+describe("selectUTXOs — many equal dust resources, no exact match", () => {
+  const dust = 1000000000000n;
+  const rs = make(Array.from({ length: 315 }, () => dust));
+
+  it.each([10n, 310n])("covers %i.5 dust in under 100ms", count => {
+    const target = count * dust + dust / 2n;
+    const start = performance.now();
+    const result = selectUTXOs(rs, target);
+    expect(performance.now() - start).toBeLessThan(100);
+    expect(result).toHaveLength(Number(count) + 1);
+  });
+});
