@@ -78,12 +78,16 @@ export function selectUTXOs<R extends ResourceQuantity>(
  * Find any subset of exactly `size` elements from `sortedResources` (sorted descending)
  * whose quantities sum to exactly `target`. Returns undefined if none exists.
  *
- * Implementation: depth-first search with two pruning rules:
+ * Implementation: depth-first search with three pruning rules:
  *   - Prune A (can't reach): if the sum of all remaining candidates is still
  *     less than the amount still needed, abandon this branch.
  *   - Prune B (too large): if the current element alone exceeds the amount
  *     still needed, skip it. Elements later in the sorted order are smaller,
  *     so we keep scanning for a fitting one.
+ *   - Prune C (duplicate): if the current element has the same quantity as the
+ *     one just tried at this depth, skip it, since it leads to the same sums.
+ *     Without it, hundreds of equal dust resources with no exact match make
+ *     the search try every combination of them, which never finishes.
  *
  * For small sizes (1, 2, 3) this is very fast in practice. The caller bounds
  * size by minCoverCount + 1, which is typically small in UTXO contexts.
@@ -119,6 +123,9 @@ function findExactSubset<R extends ResourceQuantity>(
 
       // Prune B: this element alone already exceeds what's needed
       if (quantity > amountLeft) continue;
+
+      // Prune C: an equal quantity was already tried at this depth
+      if (i > start && quantity === sortedResources[i - 1].quantity) continue;
 
       picked.push(sortedResources[i]);
       if (dfs(i + 1, slotsLeft - 1, amountLeft - quantity)) return true;
