@@ -66,8 +66,8 @@ Bundlers other than Vite are unaffected.
 ## Examples
 
 Runnable examples live in [`examples/`](./examples). Start with
-[`examples/balance`](./examples/balance): it shows the address and balances of
-an account, and its README explains how to build an app on AnomaPay.
+[`examples/balance`](./examples/balance): it shows an account's balances and
+sends transfers, and its README explains how to build an app on AnomaPay.
 
 ## Building ARM bindings
 

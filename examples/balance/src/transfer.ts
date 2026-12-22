@@ -5,57 +5,25 @@ import {
   PayloadBuilder,
   TransferBuilder,
   type AppResource,
-  type Parameters,
   type SupportedChainConfig,
   type TokenRegistry,
   type UserKeyring,
 } from "@anomaorg/anoma-app-sdk";
-import { fromHex } from "@anomaorg/anoma-app-sdk/primitives";
-import { estimateFee, type NetworkConfiguration } from "./api";
+import { estimateFee, submitTransfer } from "./api";
 
-const toChainConfig = (config: NetworkConfiguration): SupportedChainConfig => ({
-  ...config,
-  network: config.chain,
-  tokens: config.tokens.map(token => ({ ...token, network: config.chain })),
-  feePublicKeys: {
-    authorityPublicKey: fromHex(`0x${config.feeAuthorityPk}`),
-    discoveryPublicKey: fromHex(`0x${config.feeDiscoveryPk}`),
-    encryptionPublicKey: fromHex(`0x${config.feeEncryptionPk}`),
-    nullifierKeyCommitment: fromHex(`0x${config.feeNullifierKeyCommitment}`),
-  },
-});
-
-type TransferProps = {
-  keyring: UserKeyring;
-  config: NetworkConfiguration;
-  /** The sender's unspent resources, as returned by `getBalances`. */
-  resources: AppResource[];
-  token: TokenRegistry;
-  payAddress: string;
-  /** In the token's smallest unit. */
-  quantity: bigint;
-};
-
-/**
- * Builds and signs a private transfer, including its fee. Throws
- * `InsufficientResourcesError` when the balance doesn't cover both. Nothing is
- * sent until the parameters go to `submitTransfer`.
- */
-export const prepareTransfer = async ({
-  keyring,
-  config,
-  resources,
-  token,
-  payAddress,
-  quantity,
-}: TransferProps): Promise<{ parameters: Parameters; fee: bigint }> => {
-  const chain = toChainConfig(config);
+/** Sends `quantity`, in the token's smallest unit. This moves funds. */
+export const sendTransfer = async (
+  keyring: UserKeyring,
+  chain: SupportedChainConfig,
+  token: TokenRegistry,
+  resources: AppResource[],
+  payAddress: string,
+  quantity: bigint
+) => {
   const builder = await TransferBuilder.init(chain.transferLogicVerifyingKey);
-  // The resolver matches resources by token address only.
-  const chainResources = resources.filter(r => r.chainId === chain.chainId);
 
   const build = (fee: bigint) => {
-    const resolved = new ParametersDraftResolver(
+    const transfer = new ParametersDraftResolver(
       builder,
       getUserPublicKeysFromKeyring(keyring),
       keyring.nullifierKeyPair.nk,
@@ -73,25 +41,17 @@ export const prepareTransfer = async ({
         quantity: fee,
         token,
       })
-      .build(chainResources);
-    return new PayloadBuilder(resolved)
+      // The resolver matches resources by token address only, not by chain.
+      .build(resources.filter(r => r.chainId === chain.chainId));
+
+    return new PayloadBuilder(transfer)
       .withAuthorization(keyring.authorityKeyPair.privateKey)
       .build();
   };
 
-  // A higher fee can pull in more resources, which raises the fee again, so
-  // re-estimate until the fee paid is within 5% of the estimate, which already
-  // carries a margin over the real cost.
-  let fee = 0n;
-  let parameters = build(fee);
-  for (;;) {
-    const estimated = await estimateFee(
-      chain.network,
-      token.address,
-      parameters
-    );
-    if (fee * 100n >= estimated * 95n) return { parameters, fee };
-    fee = estimated;
-    parameters = build(fee);
-  }
+  // Estimated once to keep this short. Paying the fee can spend more resources
+  // and raise the real cost; past the estimate's margin, the backend rejects
+  // the transfer. A real app should re-estimate until the fee settles.
+  const fee = await estimateFee(chain.network, token.address, build(0n));
+  return submitTransfer(chain.network, build(fee));
 };

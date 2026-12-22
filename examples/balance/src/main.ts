@@ -8,8 +8,10 @@ import {
   isAllowedToken,
   NullifierKey,
   pickNonEphemeralResources,
-  type AggregatedTokenBalance,
+  tokenId,
   type AppResource,
+  type SupportedChainConfig,
+  type TokenId,
   type UserKeyring,
 } from "@anomaorg/anoma-app-sdk";
 import {
@@ -17,31 +19,31 @@ import {
   stringToBytes,
   toHex,
 } from "@anomaorg/anoma-app-sdk/primitives";
-import { isHex } from "viem";
+import { isHex, parseUnits } from "viem";
 import {
-  getConfigurations,
+  getChains,
   getEncryptedResources,
   getSpentNullifiers,
+  getTransactionResult,
 } from "./api";
+import { sendTransfer } from "./transfer";
 
 // Any string. The keyring is derived from it, so it is NOT a private key or a
 // mnemonic — never put a real one here. Change it to get a different account.
 const seed = "anoma-pay-example-seed-do-not-use-with-real-funds";
 
 /** Decrypts the indexer resources and aggregates the unspent ones per token. */
-const getBalances = async (keyring: UserKeyring) => {
-  const [configurations, encryptedResources] = await Promise.all([
-    getConfigurations(),
-    getEncryptedResources({
-      privateKey: toHex(keyring.discoveryKeyPair.privateKey),
-      publicKey: toHex(keyring.discoveryKeyPair.publicKey),
-    }),
-  ]);
+const getBalances = async (
+  keyring: UserKeyring,
+  chains: SupportedChainConfig[]
+) => {
+  const encryptedResources = await getEncryptedResources({
+    privateKey: toHex(keyring.discoveryKeyPair.privateKey),
+    publicKey: toHex(keyring.discoveryKeyPair.publicKey),
+  });
 
-  const networks = new Map(configurations.map(c => [c.chainId, c.chain]));
-  const tokens = configurations.flatMap(config =>
-    config.tokens.map(token => ({ ...token, network: config.chain }))
-  );
+  const networks = new Map(chains.map(c => [c.chainId, c.network]));
+  const tokens = chains.flatMap(chain => chain.tokens);
 
   const decrypted = await deserializeResourcesPayload(
     keyring.encryptionKeyPair.privateKey,
@@ -72,20 +74,16 @@ const getBalances = async (keyring: UserKeyring) => {
   return aggregateTokenBalances(available, tokens, {});
 };
 
-const $ = <T extends Element>(selector: string, node?: ParentNode): T =>
+const $ = <T extends Element>(selector: string): T =>
   // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-  (node ?? document).querySelector<T>(selector)!;
+  document.querySelector<T>(selector)!;
 
+const form = $<HTMLFormElement>("#send");
+const fieldset = $<HTMLFieldSetElement>("#send fieldset");
 const status = $<HTMLParagraphElement>("#status");
-const list = $<HTMLUListElement>("#balances");
-const rowTemplate = $<HTMLTemplateElement>("#balance-row");
 
-/** Clones the `#balance-row` template and fills in one token balance. */
-const addBalanceRow = ({ token, formatted }: AggregatedTokenBalance) => {
-  const row = rowTemplate.content.cloneNode(true) as DocumentFragment;
-  $("[data-token]", row).textContent = `${token.symbol} · ${token.network}`;
-  $("[data-amount]", row).textContent = formatted;
-  list.append(row);
+const showError = (error: unknown) => {
+  status.textContent = String(error);
 };
 
 const main = async () => {
@@ -95,17 +93,58 @@ const main = async () => {
     isHex(seed) ? fromHex(seed) : stringToBytes(seed),
     "anoma-pay:keyring-seed"
   );
-
   $("#address").textContent = getPayAddressFromKeyring(keyring);
 
-  const { balancesPerToken } = await getBalances(keyring);
+  const chains = await getChains();
+  const { balancesPerToken } = await getBalances(keyring, chains);
   const balances = Object.values(balancesPerToken);
+  $("#balances").replaceChildren(
+    ...balances.map(({ token, formatted }) => {
+      const item = document.createElement("li");
+      item.textContent = `${formatted} ${token.symbol} (${token.network})`;
+      return item;
+    })
+  );
+  $("#send select").replaceChildren(
+    ...balances.map(({ token }) => new Option(tokenId(token)))
+  );
 
+  const send = async (data: FormData) => {
+    // Read again, since a resource spent by an earlier transfer is rejected.
+    const { resources } = await getBalances(keyring, chains);
+    const { token } = balancesPerToken[data.get("token") as TokenId];
+    const { requestId } = await sendTransfer(
+      keyring,
+      chains.find(chain => chain.network === token.network)!,
+      token,
+      resources,
+      data.get("to") as string,
+      parseUnits(data.get("amount") as string, token.decimals)
+    );
+
+    for (;;) {
+      const result = await getTransactionResult(requestId);
+      status.textContent = `${result.status} ${result.transactionHash ?? ""}`;
+      if (result.status === "failed") throw new Error(result.error ?? "Failed");
+      if (result.status === "completed") return;
+      await new Promise(resolve => setTimeout(resolve, 2000));
+    }
+  };
+
+  form.addEventListener("submit", event => {
+    event.preventDefault();
+    const data = new FormData(form);
+    fieldset.disabled = true;
+    status.textContent = "Preparing…";
+    send(data)
+      .catch(showError)
+      .finally(() => {
+        fieldset.disabled = false;
+      });
+  });
+
+  fieldset.disabled = balances.length === 0;
   status.textContent = balances.length === 0 ? "No balances yet" : "";
-  balances.forEach(addBalanceRow);
 };
 
-main().catch((error: unknown) => {
-  status.textContent = String(error);
-  status.style.color = "crimson";
-});
+main().catch(showError);

@@ -7,6 +7,7 @@ import type {
 } from "@anomaorg/anoma-app-sdk";
 import {
   bigIntReplacer,
+  fromHex,
   normalizeHex,
 } from "@anomaorg/anoma-app-sdk/primitives";
 import type { Address, Hex } from "viem";
@@ -14,7 +15,7 @@ import type { Address, Hex } from "viem";
 const backendUrl = "https://pay.v2.prod.heliax.app";
 const indexerUrl = "https://galileo.v2.prod.heliax.app";
 
-export type NetworkConfiguration = Omit<
+type NetworkConfiguration = Omit<
   SupportedChainConfig,
   "network" | "tokens" | "feePublicKeys"
 > & {
@@ -81,11 +82,25 @@ const post = <T>(url: string, body: unknown) =>
     body: JSON.stringify(body, bigIntReplacer),
   });
 
-export const getConfigurations = async (): Promise<NetworkConfiguration[]> => {
+export const getChains = async (): Promise<SupportedChainConfig[]> => {
   const { configurations } = await request<{
     configurations: NetworkConfiguration[];
   }>(`${backendUrl}/configuration/all`);
-  return configurations.filter(config => config.enabled);
+  return configurations
+    .filter(config => config.enabled)
+    .map(config => ({
+      ...config,
+      network: config.chain,
+      tokens: config.tokens.map(token => ({ ...token, network: config.chain })),
+      feePublicKeys: {
+        authorityPublicKey: fromHex(`0x${config.feeAuthorityPk}`),
+        discoveryPublicKey: fromHex(`0x${config.feeDiscoveryPk}`),
+        encryptionPublicKey: fromHex(`0x${config.feeEncryptionPk}`),
+        nullifierKeyCommitment: fromHex(
+          `0x${config.feeNullifierKeyCommitment}`
+        ),
+      },
+    }));
 };
 
 /**
