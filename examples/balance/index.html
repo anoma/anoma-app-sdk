@@ -3,46 +3,34 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Anoma App SDK — Balance example</title>
-    <style>
-      body {
-        font-family: system-ui, sans-serif;
-        margin: 2rem auto;
-        max-width: 36rem;
-        padding: 0 1rem;
-      }
-      .mono {
-        font-family: ui-monospace, monospace;
-      }
-      #address {
-        font-size: 0.75rem;
-        word-break: break-all;
-      }
-      #balances {
-        list-style: none;
-        padding: 0;
-      }
-      #balances li {
-        display: flex;
-        justify-content: space-between;
-        padding: 0.5rem 0;
-      }
-    </style>
+    <title>Anoma App SDK example</title>
   </head>
   <body>
-    <main>
-      <h1>AnomaPay balance</h1>
-      <p>AnomaPay Address<br /><span class="mono" id="address"></span></p>
-      <p id="status">Loading…</p>
-      <ul id="balances"></ul>
-    </main>
+    <h1>AnomaPay</h1>
 
-    <template id="balance-row">
-      <li>
-        <span data-token></span>
-        <span data-amount class="mono"></span>
-      </li>
-    </template>
+    <h2>Address</h2>
+    <p id="address" style="word-break: break-all"></p>
+
+    <h2>Balances</h2>
+    <ul id="balances"></ul>
+
+    <h2>Send</h2>
+    <form id="send">
+      <fieldset disabled>
+        <label>
+          Token
+          <select name="token" required></select>
+        </label>
+        <label>To <input name="to" required /></label>
+        <label>
+          Amount
+          <input name="amount" pattern="\d+(\.\d+)?" required />
+        </label>
+        <button>Send</button>
+      </fieldset>
+    </form>
+
+    <p id="status" role="status">Loading…</p>
 
     <script type="module" src="./src/main.ts"></script>
   </body>
