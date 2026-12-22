@@ -1,10 +1,9 @@
 import {
   createUserKeyringFromIkm,
-  fromHex,
   getPayAddressFromKeyring,
   initSdk,
-  stringToBytes,
 } from "@anomaorg/anoma-app-sdk";
+import { fromHex, stringToBytes } from "@anomaorg/anoma-app-sdk/primitives";
 import { useEffect, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { isHex } from "viem";

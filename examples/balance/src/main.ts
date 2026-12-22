@@ -1,110 +1,75 @@
 import {
   aggregateTokenBalances,
   attachNullifiers,
-  buildAppResources,
-  buildTransactionLookup,
   createUserKeyringFromIkm,
   deserializeResourcesPayload,
-  encodePayAddress,
-  extractUserPublicKeys,
-  fromHex,
-  IndexerClient,
+  getPayAddressFromKeyring,
   initSdk,
+  isAllowedToken,
   NullifierKey,
-  parseNullifyingTransactions,
   pickNonEphemeralResources,
-  ResponseError,
-  stringToBytes,
-  toHex,
-  TransferBackendClient,
   type AggregatedTokenBalance,
-  type NetworkConfigurationResponse,
-  type SupportedChainConfig,
+  type AppResource,
   type UserKeyring,
 } from "@anomaorg/anoma-app-sdk";
+import {
+  fromHex,
+  stringToBytes,
+  toHex,
+} from "@anomaorg/anoma-app-sdk/primitives";
 import { isHex } from "viem";
+import {
+  getConfigurations,
+  getEncryptedResources,
+  getSpentNullifiers,
+} from "./api";
 
 // Any string. The keyring is derived from it, so it is NOT a private key or a
 // mnemonic — never put a real one here. Change it to get a different account.
 const seed = "anoma-pay-example-seed-do-not-use-with-real-funds";
 
-const backendUrl = "https://pay.prod.heliax.app";
-const indexerUrl = "https://galileo.prod.heliax.app";
-
-const backend = new TransferBackendClient(backendUrl);
-const indexer = new IndexerClient(indexerUrl);
-
-/** Maps a backend network configuration to the chain config the SDK expects. */
-const toChainConfig = (
-  config: NetworkConfigurationResponse
-): SupportedChainConfig => ({
-  ...config,
-  network: config.chain,
-  tokens: config.tokens.map(token => ({ ...token, network: config.chain })),
-  feePublicKeys: {
-    authorityPublicKey: fromHex(`0x${config.feeAuthorityPk}`),
-    discoveryPublicKey: fromHex(`0x${config.feeDiscoveryPk}`),
-    encryptionPublicKey: fromHex(`0x${config.feeEncryptionPk}`),
-    nullifierKeyCommitment: fromHex(`0x${config.feeNullifierKeyCommitment}`),
-  },
-});
-
-/**
- * Fetches the user's own resources from the indexer. The indexer only scans for
- * a discovery key it knows, so an unknown key (404) is registered and retried.
- */
-const fetchResources = async (keyring: UserKeyring) => {
-  const privateKey = toHex(keyring.discoveryKeyPair.privateKey);
-
-  try {
-    return await indexer.resources(privateKey);
-  } catch (error) {
-    if (!(error instanceof ResponseError) || error.status !== 404) throw error;
-    await indexer.addKeys({
-      public_key: toHex(keyring.discoveryKeyPair.publicKey),
-      secret_key: privateKey,
-    });
-    return await indexer.resources(privateKey);
-  }
-};
-
 /** Decrypts the indexer resources and aggregates the unspent ones per token. */
 const getBalances = async (keyring: UserKeyring) => {
-  const chains = (await backend.configuration()).configurations
-    .filter(config => config.enabled)
-    .map(toChainConfig);
+  const [configurations, encryptedResources] = await Promise.all([
+    getConfigurations(),
+    getEncryptedResources({
+      privateKey: toHex(keyring.discoveryKeyPair.privateKey),
+      publicKey: toHex(keyring.discoveryKeyPair.publicKey),
+    }),
+  ]);
 
-  const indexerResources = (await fetchResources(keyring)).resources.flatMap(
-    item =>
-      item.resources.map(r => ({
-        ...r,
-        chainId: item.chain,
-      }))
+  const networks = new Map(configurations.map(c => [c.chainId, c.chain]));
+  const tokens = configurations.flatMap(config =>
+    config.tokens.map(token => ({ ...token, network: config.chain }))
   );
 
   const decrypted = await deserializeResourcesPayload(
     keyring.encryptionKeyPair.privateKey,
-    indexerResources
+    encryptedResources
   );
   const owned = attachNullifiers(
     pickNonEphemeralResources(decrypted),
     new NullifierKey(keyring.nullifierKeyPair.nk)
   );
-  const spent = await indexer.nullifyingTransactions(
-    owned.map(resource => resource.nullifierHex)
-  );
-  const available = buildAppResources(
-    chains,
-    owned,
-    buildTransactionLookup(parseNullifyingTransactions(spent))
-  );
+  const spent = await getSpentNullifiers(owned.map(r => r.nullifierHex));
+
+  const available = owned.flatMap((r): AppResource[] => {
+    const network = networks.get(r.chainId);
+    if (!network || spent.has(r.nullifierHex)) return [];
+    if (!isAllowedToken(tokens, network, r.erc20TokenAddress)) return [];
+    return [
+      {
+        ...r.encoded,
+        chainId: r.chainId,
+        network,
+        erc20TokenAddress: r.erc20TokenAddress,
+        forwarder: r.forwarder,
+      },
+    ];
+  });
 
   // Empty price map: balances are shown in token units, not USD.
-  return aggregateTokenBalances(
-    available,
-    chains.flatMap(chain => chain.tokens),
-    {}
-  );
+  return aggregateTokenBalances(available, tokens, {});
 };
 
 const $ = <T extends Element>(selector: string, node?: ParentNode): T =>
@@ -131,7 +96,7 @@ const main = async () => {
     "anoma-pay:keyring-seed"
   );
 
-  $("#address").textContent = encodePayAddress(extractUserPublicKeys(keyring));
+  $("#address").textContent = getPayAddressFromKeyring(keyring);
 
   const { balancesPerToken } = await getBalances(keyring);
   const balances = Object.values(balancesPerToken);

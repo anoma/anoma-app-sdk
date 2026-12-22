@@ -1,6 +1,6 @@
 # Anoma Pay SDK
 
-TypeScript SDK for the Anoma Pay protocol, supported by Rust WebAssembly library. Contains domain logic, API clients, WASM bindings, and utilities shared across Anoma Pay applications.
+TypeScript SDK for the Anoma Pay protocol, supported by Rust WebAssembly library. Contains domain logic, WASM bindings, and utilities shared across Anoma Pay applications.
 
 ## Tech Stack
 
@@ -29,13 +29,14 @@ pnpm install
 
 ## Usage
 
-Import from the SDK using subpath exports:
-
 ```typescript
-import { TransferBuilder } from "@anomaorg/anoma-pay-sdk/domain/transfer/models/TransferBuilder";
-import { formatBalance } from "@anomaorg/anoma-pay-sdk/lib";
-import type { AppResource } from "@anomaorg/anoma-pay-sdk/types";
+import { formatBalance, TransferBuilder } from "@anomaorg/anoma-app-sdk";
+import type { AppResource } from "@anomaorg/anoma-app-sdk";
+import { fromHex, toHex } from "@anomaorg/anoma-app-sdk/primitives";
 ```
+
+The SDK makes no network calls. [`examples/balance`](./examples/balance) has
+the ones an app needs.
 
 ### Vite
 
@@ -65,8 +66,8 @@ Bundlers other than Vite are unaffected.
 ## Examples
 
 Runnable examples live in [`examples/`](./examples). Start with
-[`examples/balance`](./examples/balance): derives a keyring from a seed and
-displays the anomapay address and token balances.
+[`examples/balance`](./examples/balance): it shows the address and balances of
+an account, and its README explains how to build an app on AnomaPay.
 
 ## Building ARM bindings
 
@@ -109,7 +110,7 @@ a laptop will fail.
 
 ## Pay Address Format
 
-Anoma Pay uses a custom address format that encodes multiple public keys into a single Base64URL string:
+Anoma Pay uses a custom address format that encodes multiple public keys into a single Base58 string:
 
 | Field                    | Size (bytes) |
 | ------------------------ | ------------ |
@@ -120,7 +121,7 @@ Anoma Pay uses a custom address format that encodes multiple public keys into a 
 | CRC32 Checksum           | 4            |
 | **Total**                | **135**      |
 
-The raw bytes are concatenated in the order shown above and then encoded using Base64URL encoding. The CRC32 checksum provides integrity verification when decoding addresses.
+The raw bytes are concatenated in the order shown above and then encoded using Base58 encoding. The CRC32 checksum provides integrity verification when decoding addresses.
 
 ## Audits
 
@@ -139,18 +140,14 @@ Our software undergoes regular audits:
 
 ```
 src/
-├── api           # API clients (Backend, Indexer)
-├── domain        # Core domain logic
-│   ├── history       # Transaction history types
-│   ├── keys          # Key hierarchy structure and services
-│   ├── payroll       # Payroll schema and utilities
-│   ├── queue         # Transfer queue management
-│   ├── resources     # Resource machine handling
-│   └── transfer      # Transfer models and services
-├── lib           # Shared utility functions
-├── lib-constants.ts  # SDK library constants
+├── crypto        # Encryption helpers
+├── keys          # Keyring and pay addresses
+├── resources     # Resource decryption, balances and selection
+├── tokens        # Token registry and formatting
+├── transfer      # Transfer building and signing
+├── primitives.ts # Hex and byte helpers, exported from `/primitives`
 ├── types.ts      # Shared type definitions
-└── version.ts      # Current SDK version, generated when running `pnpm build`
+└── version.ts    # Current SDK version, generated when running `pnpm build`
 ```
 
 ## Linting
